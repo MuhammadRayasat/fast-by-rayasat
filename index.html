@@ -80,9 +80,11 @@ async function runTransfer(kind,id){
           for(;;){const{done:d,value}=await rd.read();if(d)break;if(cancelled||id!==runId){try{await rd.cancel()}catch{}return;}bytes+=value.byteLength;}
           size=Math.min(size*2,8*1048576);
         }else{
-          const buf=new Uint8Array(262144);crypto.getRandomValues(buf);
+          if(!window.__upBuf){const b=new Uint8Array(262144);for(let o=0;o<b.length;o+=65536)crypto.getRandomValues(b.subarray(o,o+65536));window.__upBuf=b;}
+          const buf=window.__upBuf;
           const r=await fetch('/api/upload',{method:'POST',body:buf,signal:ctrl.signal,cache:'no-store'});
-          if(r.ok){const j=await r.json();bytes+=j.bytes||buf.byteLength;}
+          if(r.ok){try{const j=await r.json();bytes+=j.bytes||buf.byteLength;}catch{bytes+=buf.byteLength;}}
+          else{await sleep(200);}
         }
       }catch(e){if(cancelled||id!==runId)return;await sleep(150);}
     }
