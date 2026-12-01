@@ -1,0 +1,149 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>FastByRayasat — Internet Speed Test</title>
+<meta name="description" content="FastByRayasat: check your internet speed. Download, upload, ping and jitter in seconds.">
+<style>
+*{box-sizing:border-box}body{margin:0;font-family:system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;background:#0b0e14;color:#e6e9f0;text-align:center}
+.wrap{max-width:640px;margin:0 auto;padding:24px 16px 40px}
+h1{font-size:22px;margin:8px 0 2px}.sub{color:#8b93a7;font-size:14px;margin:0 0 20px}
+.hero{font-size:clamp(64px,18vw,120px);font-weight:800;line-height:1;margin:18px 0 0;font-variant-numeric:tabular-nums}
+.unit{font-size:20px;color:#8b93a7;font-weight:600}
+.phase{color:#8b93a7;min-height:22px;margin:6px 0 2px;font-size:15px}
+.live{color:#5eead4;min-height:20px;font-size:13px;font-variant-numeric:tabular-nums}
+.bar{height:6px;background:#1c2233;border-radius:3px;margin:18px auto;max-width:420px;overflow:hidden}
+.bar>i{display:block;height:100%;width:0;background:#2dd4bf;transition:width .2s}
+button{background:#2dd4bf;color:#06231f;border:0;border-radius:999px;padding:12px 26px;font-size:16px;font-weight:700;cursor:pointer;margin:6px 4px}
+button.ghost{background:transparent;color:#e6e9f0;border:1px solid #39415c}
+button:disabled{opacity:.45;cursor:default}
+.grid{display:grid;grid-template-columns:1fr 1fr;gap:10px;max-width:520px;margin:16px auto;text-align:left}
+.card{background:#131826;border:1px solid #232a42;border-radius:12px;padding:12px 14px}
+.card b{display:block;font-size:20px;font-variant-numeric:tabular-nums}.card span{color:#8b93a7;font-size:13px}
+.hist{text-align:left;max-width:520px;margin:20px auto 0;font-size:14px;color:#c6ccdd}
+.hist div{border-top:1px solid #232a42;padding:8px 2px;font-variant-numeric:tabular-nums}
+footer{color:#8b93a7;font-size:13px;margin-top:28px}
+.hidden{display:none}
+</style></head><body><div class="wrap">
+<h1>FastByRayasat</h1><p class="sub">Internet speed test — download, upload, ping</p>
+<div class="hero"><span id="num">0</span> <span class="unit" id="unit">Mbps</span></div>
+<div class="phase" id="phase">Starting…</div>
+<div class="live" id="live"></div>
+<div class="bar"><i id="prog"></i></div>
+<div>
+<button id="cancelBtn" class="ghost">Cancel test</button>
+<button id="againBtn" class="hidden">Test again</button>
+<button id="moreBtn" class="ghost">Show more info</button>
+<button id="unitBtn" class="ghost">MB/s</button>
+<button id="copyBtn" class="ghost hidden">Copy result</button>
+</div>
+<div id="panel" class="hidden">
+<div class="grid">
+<div class="card"><span>Download</span><b id="rDown">—</b></div>
+<div class="card"><span>Upload</span><b id="rUp">—</b></div>
+<div class="card"><span>Latency (ping)</span><b id="rPing">—</b></div>
+<div class="card"><span>Jitter</span><b id="rJit">—</b></div>
+<div class="card"><span>Loaded latency</span><b id="rLoad">—</b></div>
+<div class="card"><span>Data used</span><b id="rData">—</b></div>
+<div class="card"><span>Your location</span><b id="rLoc">—</b></div>
+<div class="card"><span>Test region</span><b id="rReg">—</b></div>
+</div></div>
+<div class="hist" id="hist"></div>
+<footer>Built by Muhammad Rayasat · FastByRayasat</footer>
+</div>
+<script>
+const $=id=>document.getElementById(id);
+let runId=0,ctrl=null,cancelled=false,useMB=false,last=null;
+const fmt=(mbps)=>useMB?(mbps/8).toFixed(1):(mbps>=100?Math.round(mbps):mbps.toFixed(1));
+const u=()=>useMB?'MB/s':'Mbps';
+function setHero(v,unit){$('num').textContent=v;$('unit').textContent=unit||u();}
+function setPhase(t){$('phase').textContent=t;}
+function setLive(t){$('live').textContent=t;}
+function prog(p){$('prog').style.width=Math.min(100,Math.max(0,p))+'%';}
+function sleep(ms){return new Promise(r=>setTimeout(r,ms));}
+async function fetchInfo(){try{const r=await fetch('/api/info',{cache:'no-store'});const j=await r.json();$('rLoc').textContent=[j.city,j.country].filter(Boolean).join(', ')||'—';$('rReg').textContent=j.region||'—';}catch{}}
+async function runTransfer(kind,id){
+  const streams=4,cap=kind==='down'?50*1048576:20*1048576,dur=kind==='down'?9000:7000;
+  let bytes=0,start=performance.now(),samples=[],done=false;
+  const sampler=setInterval(()=>{
+    if(id!==runId||done)return;
+    const now=performance.now();samples.push({t:now,b:bytes});samples=samples.filter(s=>now-s.t<=2000);
+    if(samples.length>1){const a=samples[0],dt=(now-a.t)/1000;const mbps=dt>0?((bytes-a.b)*8/dt/1e6):0;setHero(fmt(mbps));}
+    setLive((bytes/1048576).toFixed(1)+' MB transferred');
+    prog((kind==='down'?0:45)+Math.min(45,(now-start)/dur*45));
+  },200);
+  async function worker(){
+    let size=262144;
+    while(!cancelled&&id===runId&&performance.now()-start<dur&&bytes<cap){
+      try{
+        if(kind==='down'){
+          const r=await fetch('/api/download?size='+size+'&r='+Math.random(),{signal:ctrl.signal,cache:'no-store'});
+          const rd=r.body.getReader();
+          for(;;){const{done:d,value}=await rd.read();if(d)break;if(cancelled||id!==runId){try{await rd.cancel()}catch{}return;}bytes+=value.byteLength;}
+          size=Math.min(size*2,8*1048576);
+        }else{
+          const buf=new Uint8Array(262144);crypto.getRandomValues(buf);
+          const r=await fetch('/api/upload',{method:'POST',body:buf,signal:ctrl.signal,cache:'no-store'});
+          if(r.ok){const j=await r.json();bytes+=j.bytes||buf.byteLength;}
+        }
+      }catch(e){if(cancelled||id!==runId)return;await sleep(150);}
+    }
+  }
+  // loaded latency sampler during transfer
+  let loaded=[];
+  const lp=(async()=>{while(!done&&id===runId&&!cancelled){const t0=performance.now();try{await fetch('/api/ping?r='+Math.random(),{signal:ctrl.signal,cache:'no-store'});loaded.push(performance.now()-t0);}catch{}await sleep(600);}})();
+  await Promise.all(Array.from({length:streams},worker));
+  done=true;clearInterval(sampler);lp.catch(()=>{});
+  const secs=(performance.now()-start)/1000;
+  const mbps=secs>0?(bytes*8/secs/1e6):0;
+  const load=loaded.length?Math.round(loaded.reduce((a,b)=>a+b,0)/loaded.length):null;
+  return{mbps,bytes,load};
+}
+async function runPing(id){
+  const vals=[];
+  for(let i=0;i<10&&!cancelled&&id===runId;i++){
+    const t0=performance.now();
+    try{await fetch('/api/ping?r='+Math.random(),{signal:ctrl.signal,cache:'no-store'});const ms=performance.now()-t0;vals.push(ms);setHero(Math.round(ms),'ms');setLive('Ping sample '+(i+1)+'/10 · '+Math.round(ms)+' ms');}catch{if(cancelled||id!==runId)break;}
+    prog(90+(i+1));
+  }
+  if(!vals.length)return{ping:null,jitter:null};
+  const s=[...vals].sort((a,b)=>a-b);const ping=Math.round(s[Math.floor(s.length/2)]);
+  let j=0;for(let i=1;i<vals.length;i++)j+=Math.abs(vals[i]-vals[i-1]);const jitter=vals.length>1?Math.round(j/(vals.length-1)):0;
+  return{ping,jitter};
+}
+function saveHist(r){
+  try{const h=JSON.parse(localStorage.getItem('fbr_hist')||'[]');h.unshift(r);localStorage.setItem('fbr_hist',JSON.stringify(h.slice(0,8)));renderHist(h);}catch{}
+}
+function renderHist(h){
+  h=h||JSON.parse(localStorage.getItem('fbr_hist')||'[]');
+  $('hist').innerHTML=h.length?'<b>Previous tests</b>'+h.map(x=>'<div>'+new Date(x.t).toLocaleString()+' — ↓ '+x.d+' Mbps · ↑ '+x.u+' Mbps · ping '+x.p+' ms</div>').join(''):'';
+}
+async function start(){
+  const id=++runId;cancelled=false;ctrl=new AbortController();
+  $('cancelBtn').classList.remove('hidden');$('againBtn').classList.add('hidden');$('copyBtn').classList.add('hidden');
+  ['rDown','rUp','rPing','rJit','rLoad','rData'].forEach(x=>$(x).textContent='—');
+  fetchInfo();prog(0);
+  // 1) Download first
+  setPhase('Measuring download…');setLive('');
+  const d=await runTransfer('down',id);if(id!==runId||cancelled)return;
+  $('rDown').textContent=fmt(d.mbps)+' '+u();setHero(fmt(d.mbps));
+  // 2) Upload second
+  setPhase('Measuring upload…');
+  const up=await runTransfer('up',id);if(id!==runId||cancelled)return;
+  $('rUp').textContent=fmt(up.mbps)+' '+u();
+  if(d.load!=null)$('rLoad').textContent=d.load+' ms';
+  // 3) Ping / jitter last
+  setPhase('Measuring ping…');
+  const p=await runPing(id);if(id!==runId||cancelled)return;
+  if(p.ping!=null){$('rPing').textContent=p.ping+' ms';$('rJit').textContent=p.jitter+' ms';}
+  $('rData').textContent=((d.bytes+up.bytes)/1048576).toFixed(1)+' MB';
+  setHero(fmt(d.mbps));setPhase('Done');setLive('');prog(100);
+  last={t:Date.now(),d:d.mbps.toFixed(1),u:up.mbps.toFixed(1),p:p.ping??'—'};
+  saveHist(last);
+  $('cancelBtn').classList.add('hidden');$('againBtn').classList.remove('hidden');$('copyBtn').classList.remove('hidden');
+}
+$('cancelBtn').onclick=()=>{cancelled=true;runId++;try{ctrl&&ctrl.abort()}catch{}setPhase('Cancelled');setLive('');prog(0);$('cancelBtn').classList.add('hidden');$('againBtn').classList.remove('hidden');};
+$('againBtn').onclick=start;
+$('moreBtn').onclick=()=>{const p=$('panel');const open=p.classList.toggle('hidden');$('moreBtn').textContent=open?'Show more info':'Hide info';};
+$('unitBtn').onclick=()=>{useMB=!useMB;$('unitBtn').textContent=useMB?'Mbps':'MB/s';if(last){setHero(fmt(+last.d));$('rDown').textContent=fmt(+last.d)+' '+u();$('rUp').textContent=fmt(+last.u)+' '+u();}};
+$('copyBtn').onclick=async()=>{if(!last)return;const t='FastByRayasat — Download '+last.d+' Mbps, Upload '+last.u+' Mbps, Ping '+last.p+' ms';try{await navigator.clipboard.writeText(t);$('copyBtn').textContent='Copied!';setTimeout(()=>$('copyBtn').textContent='Copy result',1500);}catch{}};
+renderHist();start();
+</script></body></html>
