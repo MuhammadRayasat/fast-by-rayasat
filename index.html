@@ -63,9 +63,10 @@ async function fetchInfo(){try{const r=await fetch('/api/info',{cache:'no-store'
 async function runTransfer(kind,id){
   const streams=4,cap=kind==='down'?50*1048576:20*1048576,dur=kind==='down'?9000:7000;
   let bytes=0,start=performance.now(),samples=[],done=false;
+  const allSamples=[{t:start,b:0}];
   const sampler=setInterval(()=>{
     if(id!==runId||done)return;
-    const now=performance.now();samples.push({t:now,b:bytes});samples=samples.filter(s=>now-s.t<=2000);
+    const now=performance.now();samples.push({t:now,b:bytes});allSamples.push({t:now,b:bytes});samples=samples.filter(s=>now-s.t<=2000);
     if(samples.length>1){const a=samples[0],dt=(now-a.t)/1000;const mbps=dt>0?((bytes-a.b)*8/dt/1e6):0;setHero(fmt(mbps));}
     setLive((bytes/1048576).toFixed(1)+' MB transferred');
     prog((kind==='down'?0:45)+Math.min(45,(now-start)/dur*45));
@@ -77,7 +78,7 @@ async function runTransfer(kind,id){
         if(kind==='down'){
           const r=await fetch('/api/download?size='+size+'&r='+Math.random(),{signal:ctrl.signal,cache:'no-store'});
           const rd=r.body.getReader();
-          for(;;){const{done:d,value}=await rd.read();if(d)break;if(cancelled||id!==runId){try{await rd.cancel()}catch{}return;}bytes+=value.byteLength;}
+          for(;;){const{done:d,value}=await rd.read();if(d)break;if(cancelled||id!==runId||performance.now()-start>=dur){try{await rd.cancel()}catch{}return;}bytes+=value.byteLength;}
           size=Math.min(size*2,8*1048576);
         }else{
           if(!window.__upBuf){const b=new Uint8Array(262144);for(let o=0;o<b.length;o+=65536)crypto.getRandomValues(b.subarray(o,o+65536));window.__upBuf=b;}
@@ -94,8 +95,18 @@ async function runTransfer(kind,id){
   const lp=(async()=>{while(!done&&id===runId&&!cancelled){const t0=performance.now();try{await fetch('/api/ping?r='+Math.random(),{signal:ctrl.signal,cache:'no-store'});loaded.push(performance.now()-t0);}catch{}await sleep(600);}})();
   await Promise.all(Array.from({length:streams},worker));
   done=true;clearInterval(sampler);lp.catch(()=>{});
-  const secs=(performance.now()-start)/1000;
-  const mbps=secs>0?(bytes*8/secs/1e6):0;
+  allSamples.push({t:performance.now(),b:bytes});
+  // Final average: discard first 1.5s warm-up (TCP slow-start), measure steady-state rate.
+  const warmEnd=start+1500;
+  const after=allSamples.filter(s=>s.t>=warmEnd);
+  let mbps;
+  if(after.length>1){
+    const a=after[0],z=after[after.length-1],dt=(z.t-a.t)/1000;
+    mbps=dt>0?((z.b-a.b)*8/dt/1e6):0;
+  }else{
+    const secs=(performance.now()-start)/1000;
+    mbps=secs>0?(bytes*8/secs/1e6):0;
+  }
   const load=loaded.length?Math.round(loaded.reduce((a,b)=>a+b,0)/loaded.length):null;
   return{mbps,bytes,load};
 }
