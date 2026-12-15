@@ -1,5 +1,7 @@
 # FastByRayasat
 
+**Live:** https://fastbyrayasat.vercel.app
+
 A Fast.com-style internet speed test website by Muhammad Rayasat.
 
 - Auto-starts on page load: **download first, then upload, then ping/jitter last**
